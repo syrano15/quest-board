@@ -777,6 +777,7 @@
   .w-add .mic svg{width:15px;height:15px;}
   .mic.on,.quick .mic.on,.w-add .mic.on{color:var(--on-accent);background:var(--accent-dim);border-color:var(--accent);
     animation:micPulse 1.4s var(--ease-in-out,ease-in-out) infinite;}
+  .mic.wait,.quick .mic.wait,.w-add .mic.wait{color:var(--accent);border-color:var(--accent);}
   @keyframes micPulse{ 0%,100%{box-shadow:0 0 0 0 var(--accent)} 50%{box-shadow:0 0 0 3px transparent} }
   @media (prefers-reduced-motion:reduce){ .mic.on{animation:none;} }
 
@@ -2646,13 +2647,17 @@
     try{ return (localStorage.getItem(WHO_KEY + p) || "").trim(); }catch(e){ return ""; }
   }
   function whoName(p){ return whoOverride(p) || PROFILES[p].who; }
-  var APP_VERSION = "v9.4";
-  var APP_BUILD = "2026-12-06 23:50";
+  var APP_VERSION = "v9.5";
+  var APP_BUILD = "2026-12-07 00:40";
   var VER_KEY = "questboard:ver";
   /* ---------- 업데이트 기록 ----------
      한 줄씩만 적는다. 무엇이 왜 바뀌었는지 나중에 훑어보는 용도지 문서가 아니다.
      날짜는 그 버전을 만든 날. 이 기기가 언제 올렸는지는 questboard:verlog 에 따로 쌓인다. */
   var CHANGES = [
+    { v:"v9.5",  d:"2026-12-07", n:[
+      "말로 적기 — 마이크가 정말 켜진 뒤에야 버튼 색이 찬다. 테두리만 있을 땐 아직이니 색이 찬 다음 말하면 첫 마디가 안 잘린다",
+      "받아 적은 뒤 발음이 비슷한 예전 할 일 이름을 '혹시 이거?' 로 띄운다 (예: 휴가 너무 보고 → 주간 업무 보고). 누르면 바꿔 넣기만 한다"
+    ]},
     { v:"v9.4",  d:"2026-12-06", n:[
       "할 일 입력칸 옆에 🎙 마이크 — 누르고 말하면 칸에 받아 적는다. 확인하고 '추가'를 누르면 들어간다 (위젯 모드도 같이)",
       "다시 누르면 멈춘다. 마이크를 지원하지 않는 브라우저(파이어폭스 등)에서는 버튼이 안 보인다"
@@ -6992,9 +6997,63 @@ var HOLIDAYS = {
      마이크를 누르고 말하면 입력칸에 받아 적는다. 저장은 안 한다 — 글을 보고 '추가'를 누르게.
      (#카테고리는 말로 못 넣으니 고칠 틈을 둔다. 한국어 추측은 안 한다 — 함정 2)
      한 번에 하나만 듣는다. 다시 누르면 멈춤, 추가를 누르면 듣던 것은 버린다. */
-  var micNow = null;
+  var micNow = null, sugOf = {};
   function micAbort(){ if(micNow){ var m = micNow; micNow = null; try{ m.rec.abort(); }catch(e){} micOff(m); } }
-  function micOff(m){ m.btn.classList.remove("on"); m.btn.setAttribute("aria-pressed","false"); m.btn.title = "말로 적기"; }
+  function micOff(m){ m.btn.classList.remove("on","wait"); m.btn.setAttribute("aria-pressed","false"); m.btn.title = "말로 적기"; }
+  /* v9.5 "혹시 이거?" — 받아 적은 말과 발음이 가까운 기존 할 일 이름을 고르게 보여 준다.
+     자동으로 바꾸지 않는다(함정 2). 비교는 자모 단위: '주간'↔'휴가' 처럼 글자는 달라도 소리가 가까운 걸 잡으려고. */
+  function jamo(t){
+    var out = [], i, c, x;
+    t = String(t || "").toLowerCase().replace(/\s+/g, "");
+    for(i = 0; i < t.length; i++){
+      c = t.charCodeAt(i);
+      if(c >= 0xAC00 && c <= 0xD7A3){
+        x = c - 0xAC00;
+        out.push("c" + Math.floor(x / 588), "v" + Math.floor((x % 588) / 28));
+        if(x % 28) out.push("j" + (x % 28));
+      } else out.push(t[i]);
+    }
+    return out;
+  }
+  function jamoSim(a, b){
+    if(!a.length || !b.length) return 0;
+    if(Math.min(a.length, b.length) / Math.max(a.length, b.length) < 0.6) return 0;
+    var prev = [], cur, i, j;
+    for(j = 0; j <= b.length; j++) prev[j] = j;
+    for(i = 1; i <= a.length; i++){
+      cur = [i];
+      for(j = 1; j <= b.length; j++)
+        cur[j] = Math.min(prev[j] + 1, cur[j-1] + 1, prev[j-1] + (a[i-1] === b[j-1] ? 0 : 1));
+      prev = cur;
+    }
+    return 1 - prev[b.length] / Math.max(a.length, b.length);
+  }
+  function micOffer(inp, base, alts){
+    var h = sugOf[inp.id]; if(!h) return;
+    var said = splitTokens(inp.value).rest.trim();
+    if(!said) return;
+    var heard = [said];
+    alts.forEach(function(t){
+      var r = splitTokens(((base ? base + " " : "") + t).trim()).rest.trim();
+      if(r && heard.indexOf(r) < 0) heard.push(r);
+    });
+    var hj = heard.map(jamo), out = [];
+    suggestIndex().forEach(function(x){
+      if(x.text === said) return;
+      var tj = jamo(x.text), best = 0;
+      hj.forEach(function(a){ best = Math.max(best, jamoSim(a, tj)); });
+      if(best >= 0.5) out.push({ x:x, s:best });
+    });
+    out.sort(function(a, b){ return (b.s - a.s) || (b.x.n - a.x.n); });
+    var list = out.slice(0, 4).map(function(o){
+      return { text:o.x.text, n:o.x.n, cat:o.x.cat, seq:o.x.seq, seqTot:o.x.seqTot, fillOnly:true };
+    });
+    heard.slice(1).forEach(function(r){
+      if(list.length < 6 && !list.some(function(y){ return y.text === r; }))
+        list.push({ text:r, n:0, cat:null, seq:0, fillOnly:true, tag:"다르게 들림" });
+    });
+    h.offer(list, "혹시 이거? — 누르면 바꿔 넣기만 합니다");
+  }
   function micSetup(btnId, inputId, formId){
     var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     var btn = $(btnId), inp = $(inputId);
@@ -7006,12 +7065,22 @@ var HOLIDAYS = {
       micAbort();
       var rec, base = inp.value.replace(/\s+$/,"");
       try{ rec = new SR(); }catch(e){ toast("이 브라우저에서는 말로 적기를 못 씁니다"); return; }
-      rec.lang = "ko-KR"; rec.interimResults = true; rec.continuous = false; rec.maxAlternatives = 1;
-      var m = { rec:rec, btn:btn, inp:inp };
+      rec.lang = "ko-KR"; rec.interimResults = true; rec.continuous = false; rec.maxAlternatives = 5;
+      var m = { rec:rec, btn:btn, inp:inp, alts:[] };
+      /* 마이크가 진짜 켜진 뒤에야 색을 채운다 — 누르자마자 말하면 첫 마디가 잘려서 (v9.5) */
+      rec.onaudiostart = function(){
+        if(micNow !== m) return;
+        btn.classList.remove("wait"); btn.classList.add("on"); btn.title = "듣는 중 — 누르면 멈춤";
+      };
       rec.onresult = function(e){
         if(micNow !== m) return;
-        var t = "";
-        for(var i = 0; i < e.results.length; i++) t += e.results[i][0].transcript;
+        var t = "", i, last = e.results[e.results.length - 1];
+        for(i = 0; i < e.results.length; i++) t += e.results[i][0].transcript;
+        if(e.results.length === 1 && last.isFinal){
+          m.alts = [];
+          for(i = 1; i < last.length; i++)
+            m.alts.push(String(last[i].transcript).replace(/\s+/g," ").trim().replace(/[.。]$/,""));
+        }
         t = t.replace(/\s+/g," ").trim().replace(/[.。]$/,"");
         inp.value = ((base ? base + " " : "") + t).slice(0, inp.maxLength > 0 ? inp.maxLength : 120);
       };
@@ -7028,9 +7097,10 @@ var HOLIDAYS = {
         micNow = null; micOff(m);
         inp.focus();
         try{ inp.setSelectionRange(inp.value.length, inp.value.length); }catch(e){}
+        if(inp.value.trim() !== base.trim()) micOffer(inp, base, m.alts);
       };
       micNow = m;
-      btn.classList.add("on"); btn.setAttribute("aria-pressed","true"); btn.title = "듣는 중 — 누르면 멈춤";
+      btn.classList.add("wait"); btn.setAttribute("aria-pressed","true"); btn.title = "마이크 켜는 중 — 버튼 색이 차면 말하세요";
       try{ rec.start(); }catch(e){ micNow = null; micOff(m); toast("말로 적기를 시작하지 못했습니다"); }
     });
   }
@@ -8149,7 +8219,7 @@ var HOLIDAYS = {
     return arr;
   }
   function attachSuggest(input, box){
-    var items = [], sel = -1;
+    var items = [], sel = -1, offerHint = "";
     function close(){ box.hidden = true; sel = -1; }
     /* fill 만 하면 뒤에 !! 나 날짜를 덧붙일 수 있고, submit 이면 그대로 추가된다 */
     function pick(x, submit){
@@ -8171,9 +8241,10 @@ var HOLIDAYS = {
       b.className = "sug" + (i === sel ? " sel" : "");
       b.innerHTML = (c ? '<span class="cat" style="color:' + c.color + '">' + esc(c.name) + '</span>' : '') +
         (x.seq ? '<span class="seqchip">→ EP ' + (x.seq + 1) + (x.seqTot ? '<i>/' + x.seqTot + '</i>' : '') + '</span>' : '') +
-        '<span class="st"></span><span class="sn">' + x.n + '회</span>';
+        '<span class="st"></span><span class="sn"></span>';
       b.querySelector(".st").textContent = x.text;
-      b.onmousedown = function(e){ e.preventDefault(); pick(x, true); };
+      b.querySelector(".sn").textContent = x.tag || (x.n + '회');
+      b.onmousedown = function(e){ e.preventDefault(); pick(x, !x.fillOnly); };
       return b;
     }
     /* 목록은 입력칸 위쪽으로 열린다. 그래서 1순위를 입력칸에 가장 가까운 맨 아래에 놓고
@@ -8183,7 +8254,7 @@ var HOLIDAYS = {
       if(!items.length){ close(); return; }
       var hint = document.createElement("div");
       hint.className = "sughint";
-      hint.textContent = "↑↓ 고르기 · Enter 바로 추가 · Tab 채우기만";
+      hint.textContent = offerHint || "↑↓ 고르기 · Enter 바로 추가 · Tab 채우기만";
       box.appendChild(hint);
       var i, node = null, b;
       for(i = items.length - 1; i >= 0; i--){
@@ -8195,6 +8266,7 @@ var HOLIDAYS = {
       if(node && node.scrollIntoView) node.scrollIntoView({ block:"nearest" });
     }
     input.addEventListener("input", function(){
+      offerHint = "";
       var q = splitTokens(input.value).rest.trim().toLowerCase();
       if(q.length < 1){ close(); return; }
       var all = suggestIndex();
@@ -8221,7 +8293,7 @@ var HOLIDAYS = {
       if(e.key === "ArrowUp"){ e.preventDefault(); sel = Math.min(sel + 1, items.length - 1); draw(); return; }
       if(e.key === "ArrowDown"){ e.preventDefault(); sel = Math.max(sel - 1, -1); draw(); return; }
       if(e.key === "Enter"){
-        if(sel >= 0){ e.preventDefault(); pick(items[sel], true); }
+        if(sel >= 0){ e.preventDefault(); pick(items[sel], !items[sel].fillOnly); }
         return;                                  /* 고른 게 없으면 원래대로 적은 대로 추가 */
       }
       if(e.key === "Tab" && !e.shiftKey && items.length){
@@ -8230,6 +8302,11 @@ var HOLIDAYS = {
       if(e.key === "Escape"){ e.preventDefault(); close(); return; }
     });
     input.addEventListener("blur", function(){ setTimeout(close, 120); });
+    /* 말로 적기(v9.5)가 "혹시 이거?" 목록을 띄울 때 쓴다 */
+    return { offer: function(list, hint){
+      if(!list.length) return;
+      items = list; sel = -1; offerHint = hint || ""; draw();
+    } };
   }
 
   /* ---------- 통계 ---------- */
@@ -9511,8 +9588,8 @@ var HOLIDAYS = {
   Array.prototype.forEach.call($("moreOverlay").querySelectorAll(".mrow"), function(b){
     b.addEventListener("click", function(){ $("moreOverlay").hidden = true; });
   });
-  attachSuggest($("quickInput"), $("sugMain"));
-  attachSuggest($("wAddInput"), $("sugW"));
+  sugOf.quickInput = attachSuggest($("quickInput"), $("sugMain"));
+  sugOf.wAddInput = attachSuggest($("wAddInput"), $("sugW"));
   $("verText").textContent = APP_VERSION;
   $("verText").title = "눌러서 업데이트 기록 보기 · 빌드 " + APP_BUILD;
   $("verText").classList.add("tap");
