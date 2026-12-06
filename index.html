@@ -767,6 +767,18 @@
     color:var(--text);font:inherit;font-size:.92rem;padding:.6rem .75rem;}
   .quick input::placeholder{color:var(--dim);}
   .quick .primary{padding:0 1.1rem;}
+  /* 말로 적기 (v9.4) — 음성 인식이 없는 브라우저(파이어폭스 등)에선 hidden 그대로 */
+  .mic{flex:none;display:grid;place-items:center;cursor:pointer;color:var(--muted);
+    transition:color 150ms ease,background-color 150ms ease,border-color 150ms ease;}
+  .mic[hidden]{display:none;}
+  .mic svg{width:1.15rem;height:1.15rem;}
+  .quick .mic{width:2.7rem;background:var(--surface);border:1px solid var(--line);border-radius:.55rem;}
+  .quick .mic:hover,.w-add .mic:hover{color:var(--text);border-color:var(--muted);}
+  .w-add .mic svg{width:15px;height:15px;}
+  .mic.on,.quick .mic.on,.w-add .mic.on{color:var(--on-accent);background:var(--accent-dim);border-color:var(--accent);
+    animation:micPulse 1.4s var(--ease-in-out,ease-in-out) infinite;}
+  @keyframes micPulse{ 0%,100%{box-shadow:0 0 0 0 var(--accent)} 50%{box-shadow:0 0 0 3px transparent} }
+  @media (prefers-reduced-motion:reduce){ .mic.on{animation:none;} }
 
   /* ⚠ flex:1 이 아니다 (v7.6). 빈 날에도 목록·입력칸이 같이 살아 있어야 해서
      이 상자는 위쪽에 필요한 만큼만 차지한다. */
@@ -1590,6 +1602,7 @@
     <form class="quick" id="quickForm">
       <div class="sugbox" id="sugMain" hidden></div>
       <input type="text" id="quickInput" placeholder="할 일 추가 — 예: #집안일 내일 분리수거 · #취미 드라마 @3/12" maxlength="120" autocomplete="off">
+      <button class="mic" type="button" id="micMain" aria-label="말로 적기" aria-pressed="false" title="말로 적기" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
       <button class="primary" type="submit">추가</button>
     </form>
   </main>
@@ -1618,6 +1631,7 @@
   <form class="w-add" id="wAddForm">
     <div class="sugbox" id="sugW" hidden></div>
     <input type="text" id="wAddInput" placeholder="＋ 할 일 (월 / 내일 / !! / 09:30)" maxlength="120" autocomplete="off">
+    <button class="more mic" type="button" id="micW" aria-label="말로 적기" aria-pressed="false" title="말로 적기" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
     <button class="go" type="submit">추가</button>
     <button class="more" type="button" id="wZen" title="시계·달력 크게 보기">◷</button>
     <button class="more" type="button" id="wMore" title="설정·통계·동기화">⋯</button>
@@ -2632,13 +2646,17 @@
     try{ return (localStorage.getItem(WHO_KEY + p) || "").trim(); }catch(e){ return ""; }
   }
   function whoName(p){ return whoOverride(p) || PROFILES[p].who; }
-  var APP_VERSION = "v9.3";
-  var APP_BUILD = "2026-11-01 01:50";
+  var APP_VERSION = "v9.4";
+  var APP_BUILD = "2026-12-06 23:50";
   var VER_KEY = "questboard:ver";
   /* ---------- 업데이트 기록 ----------
      한 줄씩만 적는다. 무엇이 왜 바뀌었는지 나중에 훑어보는 용도지 문서가 아니다.
      날짜는 그 버전을 만든 날. 이 기기가 언제 올렸는지는 questboard:verlog 에 따로 쌓인다. */
   var CHANGES = [
+    { v:"v9.4",  d:"2026-12-06", n:[
+      "할 일 입력칸 옆에 🎙 마이크 — 누르고 말하면 칸에 받아 적는다. 확인하고 '추가'를 누르면 들어간다 (위젯 모드도 같이)",
+      "다시 누르면 멈춘다. 마이크를 지원하지 않는 브라우저(파이어폭스 등)에서는 버튼이 안 보인다"
+    ]},
     { v:"v9.3",  d:"2026-11-01", n:[
       "흐린 글자(보조 설명·날짜·카운트)를 조금 밝혀서 어두운 배경에서도 읽히게 했다 — 라이트 테마도 같이",
       "창이 열리면 키보드 포커스가 창 안으로 들어가고, 닫으면 누르던 버튼으로 돌아온다",
@@ -6970,6 +6988,54 @@ var HOLIDAYS = {
     e.preventDefault();
     if(addLines($("wAddInput").value)) $("wAddInput").value = "";
   });
+  /* ---------- 말로 적기 (v9.4) ----------
+     마이크를 누르고 말하면 입력칸에 받아 적는다. 저장은 안 한다 — 글을 보고 '추가'를 누르게.
+     (#카테고리는 말로 못 넣으니 고칠 틈을 둔다. 한국어 추측은 안 한다 — 함정 2)
+     한 번에 하나만 듣는다. 다시 누르면 멈춤, 추가를 누르면 듣던 것은 버린다. */
+  var micNow = null;
+  function micAbort(){ if(micNow){ var m = micNow; micNow = null; try{ m.rec.abort(); }catch(e){} micOff(m); } }
+  function micOff(m){ m.btn.classList.remove("on"); m.btn.setAttribute("aria-pressed","false"); m.btn.title = "말로 적기"; }
+  function micSetup(btnId, inputId, formId){
+    var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    var btn = $(btnId), inp = $(inputId);
+    if(!btn || !inp || !SR) return;
+    btn.hidden = false;
+    $(formId).addEventListener("submit", micAbort, true);
+    btn.addEventListener("click", function(){
+      if(micNow && micNow.btn === btn){ try{ micNow.rec.stop(); }catch(e){} return; }
+      micAbort();
+      var rec, base = inp.value.replace(/\s+$/,"");
+      try{ rec = new SR(); }catch(e){ toast("이 브라우저에서는 말로 적기를 못 씁니다"); return; }
+      rec.lang = "ko-KR"; rec.interimResults = true; rec.continuous = false; rec.maxAlternatives = 1;
+      var m = { rec:rec, btn:btn, inp:inp };
+      rec.onresult = function(e){
+        if(micNow !== m) return;
+        var t = "";
+        for(var i = 0; i < e.results.length; i++) t += e.results[i][0].transcript;
+        t = t.replace(/\s+/g," ").trim().replace(/[.。]$/,"");
+        inp.value = ((base ? base + " " : "") + t).slice(0, inp.maxLength > 0 ? inp.maxLength : 120);
+      };
+      rec.onerror = function(e){
+        if(micNow !== m) return;
+        var w = e && e.error;
+        if(w === "not-allowed" || w === "service-not-allowed") toast("마이크가 막혀 있습니다 — 브라우저 주소창 옆 설정에서 마이크를 허용해 주세요");
+        else if(w === "no-speech") toast("말소리를 못 들었습니다 — 마이크를 누르고 바로 말해 주세요", null, null, 3500);
+        else if(w === "network") toast("말로 적기는 인터넷이 연결돼 있어야 합니다");
+        else if(w === "audio-capture") toast("마이크를 찾지 못했습니다");
+      };
+      rec.onend = function(){
+        if(micNow !== m) return;
+        micNow = null; micOff(m);
+        inp.focus();
+        try{ inp.setSelectionRange(inp.value.length, inp.value.length); }catch(e){}
+      };
+      micNow = m;
+      btn.classList.add("on"); btn.setAttribute("aria-pressed","true"); btn.title = "듣는 중 — 누르면 멈춤";
+      try{ rec.start(); }catch(e){ micNow = null; micOff(m); toast("말로 적기를 시작하지 못했습니다"); }
+    });
+  }
+  micSetup("micMain", "quickInput", "quickForm");
+  micSetup("micW", "wAddInput", "wAddForm");
   /* ---------- 빈 날 화면 (v7.6) ----------
      여러 줄 칸은 접혀 있고, 자주 하는 것은 눌러서 바로 담는다.
      평소 화면(아래 한 줄 입력칸·자동완성)은 그대로 살아 있다. */
